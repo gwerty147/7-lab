@@ -1,0 +1,448 @@
+
+#include <iostream> 
+#include <cstdlib>   
+#include <ctime>   
+#include <chrono>    
+#include <thread>    
+#include <Windows.h>
+
+
+#ifdef _WIN32
+#include <windows.h> 
+#include <conio.h>  
+#else
+#include <termios.h> 
+#include <unistd.h> 
+#include <cstdio>   
+#endif
+
+
+const int WIDTH = 40;            
+const int HEIGHT = 20;           
+const int INITIAL_SNAKE_LENGTH = 3; 
+const int GAME_SPEED_MS = 150;  
+
+
+const char WALL_CHAR = '#';        
+const char SNAKE_HEAD_CHAR = 'O';   
+const char SNAKE_BODY_CHAR = 'o';   
+const char FOOD_CHAR = '@';        
+const char EMPTY_CHAR = ' ';      
+
+
+#ifdef _WIN32
+enum ConsoleColor {
+    BLACK = 0,
+    BLUE = 1,
+    GREEN = 2,
+    CYAN = 3,
+    RED = 4,
+    MAGENTA = 5,
+    YELLOW = 6,
+    WHITE = 7,
+    GRAY = 8,
+    LIGHT_BLUE = 9,
+    LIGHT_GREEN = 10,
+    LIGHT_CYAN = 11,
+    LIGHT_RED = 12,
+    LIGHT_MAGENTA = 13,
+    LIGHT_YELLOW = 14,
+    BRIGHT_WHITE = 15
+};
+#endif
+
+void SetCursorPosition(int x, int y);
+void SetConsoleColor(int color);
+void ClearScreen();
+void HideCursor();
+void RestoreConsoleSettings();
+
+struct SnakeSegment {
+    int x, y;
+    SnakeSegment* next;
+};
+
+struct Food {
+    int x, y;
+};
+
+
+enum Direction { UP, DOWN, LEFT, RIGHT };
+
+
+class SnakeGame {
+private:
+    SnakeSegment* snakeHead;     
+    SnakeSegment* snakeTail;    
+    int snakeLength;            
+    Food* currentFood;           
+    Direction currentDirection;  
+    bool gameOver;               
+    int score;                  
+
+    void drawChar(int x, int y, char ch, int color) const {
+        SetCursorPosition(x, y);
+        SetConsoleColor(color);
+        std::cout << ch;
+    }
+
+  
+    void initSnake() {
+        snakeHead = nullptr;
+        snakeTail = nullptr;
+        snakeLength = 0;
+        int startX = WIDTH / 2;
+        int startY = HEIGHT / 2;
+      
+        for (int i = INITIAL_SNAKE_LENGTH - 1; i >= 0; --i) {
+            addSegmentToHead(startX - i, startY);
+        }
+        currentDirection = RIGHT;
+    }
+
+  
+    void addSegmentToHead(int x, int y) {
+        SnakeSegment* newHead = new SnakeSegment;
+        newHead->x = x;
+        newHead->y = y;
+        newHead->next = snakeHead; 
+        snakeHead = newHead;
+
+        if (snakeTail == nullptr) { 
+            snakeTail = newHead;
+        }
+        snakeLength++;
+    }
+
+   
+    void removeSegmentFromTail() {
+        if (snakeHead == nullptr || snakeHead == snakeTail) { 
+            delete snakeHead;
+            snakeHead = nullptr;
+            snakeTail = nullptr;
+            snakeLength = 0;
+            return;
+        }
+
+       
+        SnakeSegment* current = snakeHead;
+        while (current->next != snakeTail) {
+            current = current->next;
+        }
+
+        drawChar(snakeTail->x, snakeTail->y, EMPTY_CHAR, BLACK);
+
+        delete snakeTail;
+        snakeTail = current;
+        snakeTail->next = nullptr; 
+        snakeLength--;
+    }
+
+ 
+    void cleanupSnake() {
+        SnakeSegment* current = snakeHead;
+        while (current != nullptr) {
+            SnakeSegment* next = current->next;
+            delete current;
+            current = next;
+        }
+        snakeHead = nullptr;
+        snakeTail = nullptr;
+        snakeLength = 0;
+    }
+
+    void generateFood() {
+        if (currentFood == nullptr) {
+            currentFood = new Food;
+        }
+        else {
+            
+            drawChar(currentFood->x, currentFood->y, EMPTY_CHAR, BLACK);
+        }
+
+        bool positionFound = false;
+        while (!positionFound) {
+            
+            currentFood->x = 1 + rand() % (WIDTH - 2);
+            currentFood->y = 1 + rand() % (HEIGHT - 2);
+
+            SnakeSegment* current = snakeHead;
+            bool overlapWithSnake = false;
+            while (current != nullptr) {
+                if (current->x == currentFood->x && current->y == currentFood->y) {
+                    overlapWithSnake = true;
+                    break;
+                }
+                current = current->next;
+            }
+
+            if (!overlapWithSnake) {
+                positionFound = true;
+            }
+        }
+        drawFood(); 
+    }
+
+    bool checkSelfCollision(int newHeadX, int newHeadY) const {
+       
+        SnakeSegment* current = snakeHead;
+        if (current != nullptr) { 
+            current = current->next;
+        }
+
+        while (current != nullptr) {
+            if (current->x == newHeadX && current->y == newHeadY) {
+                return true;
+            }
+            current = current->next;
+        }
+        return false;
+    }
+
+    void drawBorder() const {
+        SetConsoleColor(GRAY);
+        for (int x = 0; x < WIDTH; ++x) {
+            drawChar(x, 0, WALL_CHAR, GRAY);
+            drawChar(x, HEIGHT - 1, WALL_CHAR, GRAY);
+        }
+        for (int y = 0; y < HEIGHT; ++y) {
+            drawChar(0, y, WALL_CHAR, GRAY);
+            drawChar(WIDTH - 1, y, WALL_CHAR, GRAY);
+        }
+    }
+
+  
+    void drawSnake() const {
+        SnakeSegment* current = snakeHead;
+        if (current != nullptr) {
+            drawChar(current->x, current->y, SNAKE_HEAD_CHAR, LIGHT_GREEN); 
+            current = current->next;
+        }
+        while (current != nullptr) {
+            drawChar(current->x, current->y, SNAKE_BODY_CHAR, GREEN); 
+            current = current->next;
+        }
+    }
+
+ 
+    void drawFood() const {
+        if (currentFood != nullptr) {
+            drawChar(currentFood->x, currentFood->y, FOOD_CHAR, LIGHT_RED);
+        }
+    }
+
+   
+    void drawScore() const {
+        SetCursorPosition(0, HEIGHT); 
+        SetConsoleColor(BRIGHT_WHITE);
+        std::cout << "Score: " << score << "        ";
+        SetCursorPosition(0, HEIGHT + 1);
+        std::cout << "Используй стрелки. Нажми  ESC для выхода    ";
+    }
+
+   
+    void displayGameOver() const {
+        ClearScreen();
+        SetCursorPosition(WIDTH / 2 - 5, HEIGHT / 2 - 1);
+        SetConsoleColor(LIGHT_RED);
+        std::cout << "GAME OVER!";
+        SetCursorPosition(WIDTH / 2 - 8, HEIGHT / 2);
+        std::cout << "Your score: " << score;
+        SetCursorPosition(WIDTH / 2 - 12, HEIGHT / 2 + 1);
+        std::cout << "Нажми на любую клавишу для выхода";
+        SetConsoleColor(BRIGHT_WHITE);
+    }
+
+ 
+    void sleepMs(int ms) {
+#ifdef _WIN32
+        Sleep(ms);
+#else
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+#endif
+    }
+
+public:
+   
+    SnakeGame() : snakeHead(nullptr), snakeTail(nullptr), snakeLength(0),
+        currentFood(nullptr), gameOver(false), score(0) {
+        std::srand(static_cast<unsigned int>(std::time(nullptr))); 
+    }
+
+
+    ~SnakeGame() {
+        cleanupSnake(); 
+        if (currentFood != nullptr) {
+            delete currentFood; 
+            currentFood = nullptr;
+        }
+        RestoreConsoleSettings();
+    }
+
+    void setup() {
+        ClearScreen();
+        HideCursor();
+        initSnake();
+        generateFood();
+        drawBorder();
+        drawSnake();
+        drawFood();
+        drawScore();
+    }
+
+   
+    void input() {
+        char key = 0;
+#ifdef _WIN32
+        if (_kbhit()) { 
+            key = _getch();
+        }
+#else
+        
+        if (kbhit_unix()) { 
+            key = getch_unix(); 
+        }
+#endif
+        
+        switch (key) {
+        case 'w': case 'W': case 72: 
+            if (currentDirection != DOWN) currentDirection = UP;
+            break;
+        case 's': case 'S': case 80: 
+            if (currentDirection != UP) currentDirection = DOWN;
+            break;
+        case 'a': case 'A': case 75: 
+            if (currentDirection != RIGHT) currentDirection = LEFT;
+            break;
+        case 'd': case 'D': case 77:
+            if (currentDirection != LEFT) currentDirection = RIGHT;
+            break;
+        case 27: 
+            gameOver = true;
+            break;
+        }
+    }
+
+    
+    void logic() {
+        if (gameOver) return;
+
+        int newHeadX = snakeHead->x;
+        int newHeadY = snakeHead->y;
+
+       
+        switch (currentDirection) {
+        case UP:    newHeadY--; break;
+        case DOWN:  newHeadY++; break;
+        case LEFT:  newHeadX--; break;
+        case RIGHT: newHeadX++; break;
+        }
+
+       
+        if (newHeadX <= 0 || newHeadX >= WIDTH - 1 ||
+            newHeadY <= 0 || newHeadY >= HEIGHT - 1) {
+            gameOver = true;
+            return;
+        }
+
+        
+        if (checkSelfCollision(newHeadX, newHeadY)) {
+            gameOver = true;
+            return;
+        }
+
+        
+        bool ateFood = false;
+        if (currentFood != nullptr && newHeadX == currentFood->x && newHeadY == currentFood->y) {
+            ateFood = true;
+            score += 10;
+            generateFood(); 
+            drawScore();
+        }
+
+     
+        addSegmentToHead(newHeadX, newHeadY);
+        drawChar(snakeHead->x, snakeHead->y, SNAKE_HEAD_CHAR, LIGHT_GREEN); 
+       
+        if (snakeHead->next != nullptr) {
+            drawChar(snakeHead->next->x, snakeHead->next->y, SNAKE_BODY_CHAR, GREEN);
+        }
+
+        if (!ateFood) {
+            removeSegmentFromTail();
+        }
+    }
+
+    
+    void run() {
+        setup();
+        while (!gameOver) {
+            input();
+            logic();
+            sleepMs(GAME_SPEED_MS); 
+        }
+        displayGameOver();
+#ifdef _WIN32
+        _getch(); 
+#else
+        getch_unix(); 
+#endif
+    }
+};
+
+
+
+HANDLE hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
+CONSOLE_CURSOR_INFO initialCursorInfo;
+DWORD initialConsoleMode;
+
+void SetCursorPosition(int x, int y) {
+    COORD coord = { static_cast<SHORT>(x), static_cast<SHORT>(y) };
+    SetConsoleCursorPosition(hConsole, coord);
+}
+
+void SetConsoleColor(int color) {
+    SetConsoleTextAttribute(hConsole, static_cast<WORD>(color));
+}
+
+void ClearScreen() {
+    
+    COORD coordScreen = { 0, 0 };
+    DWORD cCharsWritten;
+    CONSOLE_SCREEN_BUFFER_INFO csbi;
+    DWORD dwConSize;
+
+    if (!GetConsoleScreenBufferInfo(hConsole, &csbi)) return;
+    dwConSize = csbi.dwSize.X * csbi.dwSize.Y;
+
+    if (!FillConsoleOutputCharacter(hConsole, (TCHAR)' ', dwConSize, coordScreen, &cCharsWritten)) return;
+    if (!GetConsoleScreenBufferInfo(hConsole, &csbi)) return;
+    if (!FillConsoleOutputAttribute(hConsole, csbi.wAttributes, dwConSize, coordScreen, &cCharsWritten)) return;
+
+    SetConsoleCursorPosition(hConsole, coordScreen);
+}
+
+void HideCursor() {
+    CONSOLE_CURSOR_INFO cursorInfo;
+    GetConsoleCursorInfo(hConsole, &cursorInfo);
+    initialCursorInfo = cursorInfo; 
+    cursorInfo.bVisible = FALSE;
+    SetConsoleCursorInfo(hConsole, &cursorInfo);
+
+    GetConsoleMode(hConsole, &initialConsoleMode); 
+}
+
+void RestoreConsoleSettings() {
+    SetConsoleCursorInfo(hConsole, &initialCursorInfo);
+    SetConsoleMode(hConsole, initialConsoleMode);
+    SetConsoleColor(BRIGHT_WHITE);
+    ClearScreen(); 
+}
+int main() {
+    setlocale(LC_CTYPE, "rus");
+    SetConsoleCP(1251);
+    SetConsoleOutputCP(1251);
+    SnakeGame game;
+    game.run();
+    return 0;
+}
